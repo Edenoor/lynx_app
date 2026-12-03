@@ -133,6 +133,7 @@ const nav = {
   getParent: () => ({ reset: (a: any) => nav.calls.push(["reset", a]) }),
   getState: () => (nav.routes.length ? { index: nav.routes.length - 1, routes: nav.routes } : { index: 1, routes: [HOME_ROUTE, { key: "here", name: "Here" }] }),
   popTo: (...a: any[]) => nav.calls.push(["popTo", ...a]), replace: (...a: any[]) => nav.calls.push(["replace", ...a]),
+  push: (...a: any[]) => nav.calls.push(["push", ...a]),
   reset: (s: any) => nav.calls.push(["stackReset", s]),
   dispatch: (a: any) => nav.calls.push(["dispatch", a]),
 };
@@ -1384,6 +1385,114 @@ const setDriverApi = () => {
       check("Baúl: no se vuelve a confirmar nada", api.calls.filter((c) => c.startsWith("POST ")).length === 1, api.calls.join(", "));
     }
 
+    // Picker «Consultar» (POST /v2/warehouse/lookup, solo lectura) y el freno de
+    // colecta de «Recepcionar» (409 COLECTA_PENDIENTE).
+    {
+      const js = JSON.stringify;
+      const picker = { id: 7, rol: "ADMIN", profile: "PICKER", username: "p" };
+      const asUser = (u: any) => contextOverride.set(UserContext, { user: u, isAuthLoading: false });
+      const PickerOptions = L("src/Presentation/views/picker/PickerScanOptionsScreen.tsx").default;
+      const PickerLookup = L("src/Presentation/views/picker/PickerLookupScreen.tsx").default;
+      const hasConsultar = (t: any) => all(t, (x) => typeof x.props?.onPress === "function" && textOf(x).startsWith("Consultar")).length > 0;
+      const openMenu = (u: any) => { asUser(u); return mount(RealReact.createElement(PickerOptions, { navigation: nav, route: { params: { warehouseId: 1 } } })); };
+
+      let tree = await openMenu(picker);
+      check("Consultar: Picker sin lista de permisos (servidor anterior) lo ve", hasConsultar(tree));
+      tree = await openMenu({ ...picker, permissions: ["deposito.recibir"] });
+      check("Consultar: sin deposito.ver no se ofrece", !hasConsultar(tree));
+      tree = await openMenu({ ...picker, permissions: ["deposito.ver"] });
+      nav.calls = [];
+      tree = await press(tree, "Consultar");
+      check("Consultar: con deposito.ver abre la consulta del depósito", same(lastNav(), ["navigate", "PickerLookupScreen", { warehouseId: 1 }]), js(lastNav()));
+
+      const SHELF_N = "LYNX:SHELF:aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+      const SHELF_S = "LYNX:SHELF:bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+      const shelves = { ok: true, warehouse_id: 1, shelves: [
+        { id: 3, code: "NORTE-1", name: null, unclassified: false, qr_token: SHELF_N.slice(11) },
+        { id: 4, code: "SUR-2", name: null, unclassified: false, qr_token: SHELF_S.slice(11) },
+      ] };
+      const found = (over: any = {}) => ({
+        ok: true,
+        delivery: { id: 61, tracking: "46100", lynx_code: null, store: "Tienda Uno", receiver: "Ana", address: "Calle 1", locality: "CABA", postal_code: "1000", ops_status: "SHELVED", has_coords: true },
+        expected_shelf: { id: 3, code: "NORTE-1", name: null, unclassified: false, matched_by: "postal_code" },
+        by_postal_code: null, current_shelf: { id: 3, code: "NORTE-1", name: null, unclassified: false, warehouse_id: 1 }, warnings: [], ...over,
+      });
+      const misplaced = () => found({
+        current_shelf: { id: 4, code: "SUR-2", name: null, unclassified: false, warehouse_id: 1 },
+        warnings: [{ code: "MISPLACED", level: "warning", text: "Está en SUR-2 y le toca NORTE-1." }],
+      });
+      const openLookup = (u: any) => { asUser(u); return mount(RealReact.createElement(PickerLookup, { navigation: nav, route: { params: { warehouseId: 1 } } })); };
+
+      // Solo ver: consulta, avisos y errores; nunca escribe.
+      api.calls = []; api.bodies = [];
+      api.replies = { "POST /v2/warehouse/lookup": [
+        found(), misplaced(), { ok: false, status: 404, error: "El envío no está en Lynx" },
+        { ok: false, status: 403, error: "Sin permiso" }, new Error("sin red"),
+      ] };
+      tree = await openLookup({ ...picker, permissions: ["deposito.ver"] });
+      tree = await read(tree, "46100");
+      check("Consultar: manda el QR tal cual a /v2/warehouse/lookup", same(api.bodies, [["POST /v2/warehouse/lookup", { qr: "46100" }]]), js(api.bodies));
+      check("Consultar: en su lugar, verde con la estantería", textOf(tree).includes("Está en NORTE-1, donde le toca") && textOf(tree).includes("Le toca NORTE-1"), textOf(tree).slice(0, 300));
+      tree = await read(tree, "46101");
+      check("Consultar: fuera de lugar se avisa y, sin permiso de recepción, no ofrece mover", textOf(tree).includes("Está en SUR-2: no le toca ahí") && !byLabel(tree, "Mover a").length, textOf(tree).slice(0, 300));
+      tree = await read(tree, "46102");
+      check("Consultar: 404 dice que el envío no está en Lynx", textOf(tree).includes("El envío no está en Lynx"));
+      tree = await read(tree, "46103");
+      check("Consultar: 403 explica que el usuario no puede consultar", textOf(tree).includes("Tu usuario no puede consultar"));
+      tree = await read(tree, "46104");
+      check("Consultar: sin red avisa y se puede repetir", textOf(tree).includes("Sin respuesta del servidor") && textOf(tree).includes("consultar no registra nada"));
+      tree = await read(tree, SHELF_N);
+      check("Consultar: una estantería sin paquete consultado se avisa", textOf(tree).includes("Eso es una estantería"));
+      check("Consultar: solo lectura, nunca recibe ni mueve", api.calls.every((c) => c === "POST /v2/warehouse/lookup"), api.calls.join(", "));
+
+      // Con permiso de recepción: «Mover a» se confirma escaneando la estantería que le toca.
+      api.calls = []; api.bodies = [];
+      api.replies = {
+        "POST /v2/warehouse/lookup": misplaced(),
+        "GET /v2/warehouse/shelves": shelves,
+        "PUT /v2/warehouse/deliveries/61/shelf": { ok: true, shelf: { id: 3, code: "NORTE-1" }, from: "SUR-2" },
+      };
+      tree = await openLookup({ ...picker, permissions: ["deposito.ver", "deposito.recibir"] });
+      tree = await read(tree, "46110");
+      check("Consultar: con recepción ofrece «Mover a NORTE-1»", byLabel(tree, "Mover a NORTE-1").length === 1);
+      tree = await read(tree, SHELF_S);
+      check("Consultar: otra estantería no mueve", textOf(tree).includes("Escaneaste SUR-2: no lo muevo") && !api.calls.some((c) => c.startsWith("PUT")), api.calls.join(", "));
+      tree = await read(tree, SHELF_N);
+      check("Consultar: la que le toca mueve por id", same(api.bodies.filter(([k]) => k.startsWith("PUT")), [["PUT /v2/warehouse/deliveries/61/shelf", { shelf_id: 3 }]]) && textOf(tree).includes("Movido a NORTE-1"), js(api.bodies));
+      contextOverride.delete(UserContext);
+
+      // Recepcionar sin colecta: el servidor frena un paquete de una colecta de hoy.
+      const recOk = { ok: true, delivery: { id: 62, tracking: "46200", store: "Dress", receiver: "Ana", direccion: null, postal_code: "1000", tipo_envio: "flex", is_turbo: false },
+        shelf: { id: 3, code: "NORTE-1", name: null, unclassified: false, suggested: null },
+        ops: { from: "ENTERED", to: "SHELVED", transitions: ["ARRIVED_WAREHOUSE", "SHELVED"], already_here: false }, alerts: [] };
+      const frenado = { ok: false, status: 409, code: "COLECTA_PENDIENTE", error: "Este paquete es de la colecta MAÑANERO 02 de hoy.",
+        colectas: [{ route_id: 586, route_stop_id: 2, name: "MAÑANERO 02", store_name: "Dress" }] };
+      api.calls = []; api.bodies = []; alerts.length = 0; nav.calls = [];
+      api.replies = { "POST /v2/warehouse/receive": [frenado, recOk] };
+      tree = await mount(RealReact.createElement(PickerScan, { navigation: nav, route: { params: { warehouseId: 1 } } }));
+      tree = await read(tree, "46200");
+      check("Freno: «Recepcionar» pide avisar_colecta", same(api.bodies, [["POST /v2/warehouse/receive", { qr: "46200", avisar_colecta: true }]]), js(api.bodies));
+      check("Freno: amarillo, no lo recibió y ofrece la colecta", textOf(tree).includes("Es de una colecta: no lo recibí") && textOf(tree).includes("Ir a la colecta MAÑANERO 02") && textOf(tree).includes("Recibir igual, sin colecta"), textOf(tree).slice(0, 300));
+      tree = await press(tree, "Ir a la colecta MAÑANERO 02");
+      const go = lastNav();
+      check("Freno: «Ir a la colecta» abre esa colecta con la etiqueta", go?.[0] === "push" && go[1] === "PickerScanScreen" && go[2]?.colecta?.routeId === 586 && go[2]?.autoQr === "46200", js(go));
+      api.replies = { "POST /v2/warehouse/receive": [frenado, recOk] };
+      tree = await read(tree, "46201");
+      tree = await press(tree, "Recibir igual, sin colecta");
+      const confirm = alerts[alerts.length - 1];
+      check("Freno: «Recibir igual» pide confirmación", confirm?.[0] === "¿Recibir sin colecta?");
+      confirm?.[2]?.find((b: any) => b.text === "Recibir igual")?.onPress(); tree = await settle();
+      check("Freno: confirmado, se reenvía sin avisar_colecta", same(api.bodies[api.bodies.length - 1], ["POST /v2/warehouse/receive", { qr: "46201" }]), js(api.bodies));
+
+      // La colecta abierta desde el freno recibe la etiqueta una sola vez, con su colecta.
+      api.calls = []; api.bodies = [];
+      api.replies = { "POST /v2/warehouse/receive": recOk };
+      tree = await mount(RealReact.createElement(PickerScan, { navigation: nav, route: { params: { warehouseId: 1, colecta: { routeId: 586, date: "2026-12-03", name: "MAÑANERO 02" }, autoQr: "46200" } } }));
+      tree = await settle();
+      check("Freno: la colecta recibe la etiqueta una vez, con colecta_route_id", same(api.bodies.filter(([k]) => k.startsWith("POST")), [["POST /v2/warehouse/receive", { qr: "46200", colecta_route_id: 586 }]]), js(api.bodies));
+      check("Freno: después la cámara queda lista", all(tree, (x) => x.type === "CameraView").length === 1);
+    }
+
     // Recepción por colecta: menú QR con las dos opciones, lista del día,
     // detalle, y el mismo escáner con colecta_route_id. Los contadores son
     // los del servidor; la atribución nunca cambia el color de la recepción.
@@ -1511,11 +1620,11 @@ const setDriverApi = () => {
       byLabel(tree, "Actualizar contadores de la colecta")[0].props.onPress(); tree = await settle();
       check("Colecta: actualizar vuelve a pedir y muestra lo del servidor (retomar)", api.calls.filter((c) => c === LIST).length === 2 && textOf(tree).includes("Declarados 197 · Atribuidos 11"), api.calls.join(", "));
 
-      // Sin colecta: el body es exactamente { qr } y no se piden colectas.
+      // Sin colecta: { qr, avisar_colecta } (que el servidor frene uno de una colecta de hoy) y no se piden colectas.
       api.calls = []; api.bodies = []; api.replies = { "POST /v2/warehouse/receive": rec(false, { status: "ATRIBUIDO", evidence: "ESCANEO_TIENDA", ...fixStop(2) }) };
       tree = await mount(RealReact.createElement(PickerScan, { navigation: nav, route: { params: { warehouseId: 1 } } }));
       tree = await read(tree, "46009");
-      check("Recepción normal: body { qr }, sin pedir colectas", same(api.bodies.map(([, b]) => b), [{ qr: "46009" }]) && same(api.calls, ["POST /v2/warehouse/receive"]), `${js(api.bodies)} | ${api.calls}`);
+      check("Recepción normal: body { qr, avisar_colecta }, sin pedir colectas", same(api.bodies.map(([, b]) => b), [{ qr: "46009", avisar_colecta: true }]) && same(api.calls, ["POST /v2/warehouse/receive"]), `${js(api.bodies)} | ${api.calls}`);
       check("Recepción normal: tarjeta de siempre, sin líneas de colecta", colorOf(tree, "Ingresó a planta") === AppTheme.colors.success && !textOf(tree).includes("Atribuido") && !textOf(tree).includes("Declarados"), textOf(tree));
     }
   }
