@@ -5,7 +5,7 @@
 
 import { OPS_LABEL } from "../driver/routes/stopView";
 import type { OutcomeView } from "./pickerOutcome";
-import type { LookupResult } from "./warehouseApi";
+import type { LookupResult, MoveResult, ShelfQrMatch } from "./warehouseApi";
 
 // Avisos que ya dice el título de la tarjeta.
 const IN_TITLE = new Set(["NOT_IN_PLANT", "NOT_SHELVED", "MISPLACED"]);
@@ -62,4 +62,72 @@ export function presentLookupError(failure: LookupFailure): OutcomeView {
   if (status === 404) return { ...base, title: "El envío no está en Lynx", lines: [message] };
   if (status === 400 || status === 409 || status === 422) return { ...base, title: "No reconocemos esta etiqueta", lines: [message] };
   return { ...base, title: "Error del servidor: no se pudo consultar", lines: [message] };
+}
+
+// ---------- Mover desde la tarjeta ----------
+// Si el paquete está en una estantería que no le toca, la tarjeta ofrece
+// «Mover a <la que le toca>». Para confirmar, se escanea la estantería de
+// destino: si es otra, se avisa y no se mueve. Es lo único de «Consultar»
+// que registra algo, y solo con el permiso de recepción (el mismo que pide
+// el servidor para mover).
+
+export type MoveTarget = { deliveryId: number; tracking: string | null; from: string; shelfId: number; shelfCode: string };
+
+export function moveTarget(r: LookupResult, canMove: boolean): MoveTarget | null {
+  if (!canMove || !r.current_shelf) return null;
+  if (!r.warnings.some((w) => w.code === "MISPLACED")) return null;
+  return {
+    deliveryId: r.delivery.id,
+    tracking: r.delivery.tracking ?? r.delivery.lynx_code,
+    from: r.current_shelf.code,
+    shelfId: r.expected_shelf.id,
+    shelfCode: r.expected_shelf.code,
+  };
+}
+
+// Qué hacer con un QR leído mientras se espera la estantería de destino:
+// - move: es la estantería que le toca; se mueve por id.
+// - wrong: es otra estantería del depósito; no se mueve.
+// - unknown: QR de estantería que no es de este depósito (o no existe).
+// - not_shelf: no es un QR de estantería (se toma como una consulta nueva).
+export type DestinationCheck =
+  | { kind: "move"; shelfId: number }
+  | { kind: "wrong"; view: OutcomeView }
+  | { kind: "unknown"; view: OutcomeView }
+  | { kind: "not_shelf" };
+
+export function checkDestination(match: ShelfQrMatch, target: MoveTarget): DestinationCheck {
+  if (match.kind === "not_shelf") return { kind: "not_shelf" };
+  const base = { shelf: `Le toca ${target.shelfCode}`, warnings: [], raw: null, tone: "duplicate" as const };
+  if (match.kind === "unknown") {
+    return { kind: "unknown", view: { ...base, title: "Esa estantería no es de este depósito", lines: [`Escaneá la estantería ${target.shelfCode}.`] } };
+  }
+  if (match.shelf.id === target.shelfId) return { kind: "move", shelfId: match.shelf.id };
+  return {
+    kind: "wrong",
+    view: { ...base, title: `Escaneaste ${match.shelf.code}: no lo muevo`, lines: [`A este paquete le toca ${target.shelfCode}. Escaneá esa estantería.`] },
+  };
+}
+
+export function presentMoved(target: MoveTarget, result: MoveResult): OutcomeView {
+  return {
+    tone: "success",
+    title: `Movido a ${result.shelf.code}`,
+    shelf: result.shelf.code,
+    lines: [joined(target.tracking, `antes en ${result.from ?? target.from}`)],
+    warnings: [],
+    raw: null,
+  };
+}
+
+// Error al mover: sin respuesta (null) o el texto del servidor (custodia,
+// estado o permiso). Repetir es seguro: mover a la misma estantería no
+// cambia nada.
+export function presentMoveError(target: MoveTarget, failure: LookupFailure): OutcomeView {
+  const base = { shelf: null, warnings: [], raw: null, tone: "error" as const };
+  if (!failure) {
+    return { ...base, title: "No sabemos si se movió", lines: [`Volvé a escanear la estantería ${target.shelfCode}: repetirlo no lo mueve dos veces.`] };
+  }
+  if (failure.status === 403) return { ...base, title: "Tu usuario no puede mover paquetes", lines: [failure.message] };
+  return { ...base, title: "No se pudo mover", lines: [failure.message] };
 }

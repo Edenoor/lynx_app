@@ -4,8 +4,8 @@
 //     src/Presentation/views/picker/lookupView.test.ts
 //   node /tmp/lookup-view/Presentation/views/picker/lookupView.test.js
 
-import { presentLookup, presentLookupError } from "./lookupView";
-import type { LookupResult } from "./warehouseApi";
+import { checkDestination, moveTarget, presentLookup, presentLookupError, presentMoved, presentMoveError } from "./lookupView";
+import type { LookupResult, Shelf } from "./warehouseApi";
 
 let failed = 0;
 const eq = (name: string, got: unknown, want: unknown) => {
@@ -88,6 +88,33 @@ eq("403", err(403, "Tu usuario no tiene permiso para esto: pedíselo a quien adm
 eq("401", err(401, "token vencido").title, "Tu sesión expiró");
 eq("500", err(500, "Error en el depósito").title, "Error del servidor: no se pudo consultar");
 eq("sin red: rojo y se puede repetir", [presentLookupError(null).tone, presentLookupError(null).title], ["error", "Sin respuesta del servidor"]);
+
+// ---------- Mover desde la tarjeta ----------
+const misplaced = res({
+  expected_shelf: { ...AURA, matched_by: "polygon" },
+  warnings: [{ code: "MISPLACED", level: "warning", text: "Está en LOG-CBM y le toca LOG-AURA." }],
+});
+const t = moveTarget(misplaced, true);
+eq("mover: se ofrece si está fuera de lugar y puede recibir", t, { deliveryId: 811916, tracking: "45000000001", from: "LOG-CBM", shelfId: 157, shelfCode: "LOG-AURA" });
+eq("mover: sin permiso no se ofrece", moveTarget(misplaced, false), null);
+eq("mover: en su estantería no se ofrece", moveTarget(res(), true), null);
+eq("mover: sin estantería actual no se ofrece", moveTarget(res({ current_shelf: null, warnings: [{ code: "NOT_SHELVED", level: "info", text: "x" }] }), true), null);
+eq("mover: fuera de planta no se ofrece", moveTarget(res({ expected_shelf: { ...AURA, matched_by: "polygon" }, delivery: { ...res().delivery, ops_status: "OUT_FOR_DELIVERY" }, warnings: [{ code: "NOT_IN_PLANT", level: "info", text: "x" }] }), true), null);
+
+const shelf = (id: number, code: string) => ({ id, code, name: null, active: true, unclassified: false } as unknown as Shelf);
+const tt = t!;
+eq("destino: la que le toca → mover por id", checkDestination({ kind: "shelf", shelf: shelf(157, "LOG-AURA") }, tt), { kind: "move", shelfId: 157 });
+const wrong = checkDestination({ kind: "shelf", shelf: shelf(156, "LOG-CBM") }, tt);
+eq("destino: otra estantería → no mueve y avisa", [wrong.kind, wrong.kind === "wrong" ? wrong.view.title : ""], ["wrong", "Escaneaste LOG-CBM: no lo muevo"]);
+const unk = checkDestination({ kind: "unknown" }, tt);
+eq("destino: de otro depósito → no mueve", [unk.kind, unk.kind === "unknown" ? unk.view.title : ""], ["unknown", "Esa estantería no es de este depósito"]);
+eq("destino: un paquete → consulta nueva", checkDestination({ kind: "not_shelf" }, tt), { kind: "not_shelf" });
+
+const moved = presentMoved(tt, { from: "LOG-CBM", shelf: { id: 157, code: "LOG-AURA", name: null } });
+eq("movido: verde, título y de dónde venía", [moved.tone, moved.title, moved.lines[0]], ["success", "Movido a LOG-AURA", "45000000001 · antes en LOG-CBM"]);
+eq("mover sin respuesta: se puede repetir", presentMoveError(tt, null).title, "No sabemos si se movió");
+eq("mover 409: texto del servidor", presentMoveError(tt, { status: 409, message: "El envío está bajo custodia de otro Warehouse" }).lines[0], "El envío está bajo custodia de otro Warehouse");
+eq("mover 403", presentMoveError(tt, { status: 403, message: "sin permiso" }).title, "Tu usuario no puede mover paquetes");
 
 if (failed) { console.log(`\n${failed} FALLAS`); process.exit(1); }
 console.log("\nTodo OK");
