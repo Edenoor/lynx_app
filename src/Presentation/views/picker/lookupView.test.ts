@@ -4,7 +4,7 @@
 //     src/Presentation/views/picker/lookupView.test.ts
 //   node /tmp/lookup-view/Presentation/views/picker/lookupView.test.js
 
-import { checkDestination, moveTarget, presentLookup, presentLookupError, presentMoved, presentMoveError } from "./lookupView";
+import { checkDestination, moveTarget, presentLookup, presentLookupError, presentMoved, presentMoveError, SHELF_WITHOUT_PACKAGE } from "./lookupView";
 import type { LookupResult, Shelf } from "./warehouseApi";
 
 let failed = 0;
@@ -108,13 +108,25 @@ const wrong = checkDestination({ kind: "shelf", shelf: shelf(156, "LOG-CBM") }, 
 eq("destino: otra estantería → no mueve y avisa", [wrong.kind, wrong.kind === "wrong" ? wrong.view.title : ""], ["wrong", "Escaneaste LOG-CBM: no lo muevo"]);
 const unk = checkDestination({ kind: "unknown" }, tt);
 eq("destino: de otro depósito → no mueve", [unk.kind, unk.kind === "unknown" ? unk.view.title : ""], ["unknown", "Esa estantería no es de este depósito"]);
-eq("destino: un paquete → consulta nueva", checkDestination({ kind: "not_shelf" }, tt), { kind: "not_shelf" });
+const bad = checkDestination({ kind: "not_shelf" }, tt);
+eq("destino: QR de estantería ilegible → rojo, no mueve", [bad.kind, bad.kind === "bad" ? bad.view.tone : "", bad.kind === "bad" ? bad.view.title : ""], ["bad", "error", "No se pudo leer el QR de la estantería"]);
 
 const moved = presentMoved(tt, { from: "LOG-CBM", shelf: { id: 157, code: "LOG-AURA", name: null } });
 eq("movido: verde, título y de dónde venía", [moved.tone, moved.title, moved.lines[0]], ["success", "Movido a LOG-AURA", "45000000001 · antes en LOG-CBM"]);
 eq("mover sin respuesta: se puede repetir", presentMoveError(tt, null).title, "No sabemos si se movió");
 eq("mover 409: texto del servidor", presentMoveError(tt, { status: 409, message: "El envío está bajo custodia de otro Warehouse" }).lines[0], "El envío está bajo custodia de otro Warehouse");
 eq("mover 403", presentMoveError(tt, { status: 403, message: "sin permiso" }).title, "Tu usuario no puede mover paquetes");
+
+// Correcciones de la auditoría del 3-dic.
+eq("fuera de lugar: amarillo", mal.tone, "duplicate");
+eq("fuera de planta: amarillo", fuera.tone, "duplicate");
+eq("mover: no ofrece mandarlo a «Sin clasificar»", moveTarget(res({
+  expected_shelf: { id: 1, code: "SIN-CLAS", name: null, unclassified: true, matched_by: null },
+  warnings: [{ code: "MISPLACED", level: "warning", text: "x" }],
+}), true), null);
+eq("400 sin depósito: lo dice", err(400, "No tenés un depósito asignado: pedile a quien administra los usuarios que te asigne uno").title, "Tu usuario no tiene un depósito activo");
+eq("400 de etiqueta sigue siendo etiqueta", err(400, "El código no se pudo leer").title, "No reconocemos esta etiqueta");
+eq("estantería sin paquete: rojo", [SHELF_WITHOUT_PACKAGE.tone, SHELF_WITHOUT_PACKAGE.title], ["error", "Eso es una estantería"]);
 
 if (failed) { console.log(`\n${failed} FALLAS`); process.exit(1); }
 console.log("\nTodo OK");

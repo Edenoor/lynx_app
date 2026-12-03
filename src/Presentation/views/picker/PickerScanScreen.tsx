@@ -73,11 +73,12 @@ export default function PickerScanScreen({ navigation, route }: Props) {
 
   // processScan no tira errores (los devuelve como resultado); el finally
   // garantiza igual que la pantalla no quede en "Procesando…".
+  // recibirIgual: «Recibir igual, sin colecta» (no le pide al servidor que frene).
   const run = useCallback(
-    async (raw: string, sinColecta = false) => {
+    async (raw: string, recibirIgual = false) => {
       setProcessing(true);
       try {
-        const r = await processScan(raw, pending, colectaRouteId, sinColecta);
+        const r = await processScan(raw, pending, colectaRouteId, !colectaRouteId && !recibirIgual);
         setOutcome(r.outcome);
         setPending(r.pending);
         if (colectaRouteId && r.outcome.kind === "received") {
@@ -96,20 +97,37 @@ export default function PickerScanScreen({ navigation, route }: Props) {
   );
   const onScan = useCallback((raw: string) => run(raw), [run]);
 
-  // Atajo desde el freno: la etiqueta se recibe en esta colecta al abrir.
+  // Atajo desde el freno: la etiqueta se recibe en esta colecta al abrir. La
+  // cámara arranca recién cuando termina, así no lee la misma etiqueta (que
+  // sigue a la vista) y la manda dos veces. Después se relee la colecta para
+  // que el contador no quede atrás si su lista llegó antes que la recepción.
   const autoDone = useRef(false);
+  const [autoPending, setAutoPending] = useState(!!autoQr && !!colectaRouteId);
   useEffect(() => {
     if (!autoQr || !colectaRouteId || autoDone.current) return;
     autoDone.current = true;
-    run(autoQr);
-  }, [autoQr, colectaRouteId, run]);
+    run(autoQr).finally(() => {
+      setAutoPending(false);
+      loadColecta();
+    });
+  }, [autoQr, colectaRouteId, run, loadColecta]);
 
-  const goToColecta = (c: PendingColecta, raw: string) =>
+  // Un solo toque abre la colecta; al volver, la tarjeta del freno ya no está
+  // (el paquete se recibió allá) y el botón se puede usar de nuevo.
+  const leaving = useRef(false);
+  useEffect(() => {
+    if (focused) leaving.current = false;
+  }, [focused]);
+  const goToColecta = (c: PendingColecta, raw: string) => {
+    if (leaving.current) return;
+    leaving.current = true;
+    setOutcome(null);
     navigation.push("PickerScanScreen", {
       warehouseId,
       colecta: { routeId: c.route_id, date: todayIso(), name: c.name },
       autoQr: raw,
     });
+  };
 
   const receiveAnyway = (raw: string) =>
     Alert.alert(
@@ -138,7 +156,7 @@ export default function PickerScanScreen({ navigation, route }: Props) {
       ) : null}
 
       <View style={styles.camera}>
-        <QrScanner active={focused} onScan={onScan} />
+        <QrScanner active={focused && !autoPending} onScan={onScan} />
       </View>
 
       <View style={styles.panel}>

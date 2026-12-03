@@ -5,7 +5,8 @@
 // nada, así que se puede escanear las veces que haga falta.
 // Si el paquete está fuera de lugar y el usuario puede recibir, la tarjeta
 // ofrece «Mover a <la que le toca>»: se confirma escaneando esa estantería
-// (si escanea otra, se avisa y no se mueve). Es lo único que registra algo.
+// (con o sin tocar antes el botón; si escanea otra, se avisa y no se mueve).
+// Es lo único que registra algo.
 // Escaneo continuo, como la recepción: la cámara queda lista para el próximo.
 
 import React, { useCallback, useContext, useRef, useState } from "react";
@@ -27,9 +28,10 @@ import {
   presentLookupError,
   presentMoved,
   presentMoveError,
+  SHELF_WITHOUT_PACKAGE,
 } from "./lookupView";
 import {
-  fetchShelves,
+  fetchShelvesWithTimeout,
   isShelfQr,
   loadErrorMessage,
   lookupPackage,
@@ -53,29 +55,32 @@ export default function PickerLookupScreen({ navigation, route }: Props) {
   const canMove = hasPermission(user, PERMISSION.RECIBIR);
   const [processing, setProcessing] = useState(false);
   const [view, setView] = useState<OutcomeView | null>(null);
-  // Movimiento ofrecido por la última consulta, y si ya se tocó el botón
-  // (entonces el próximo QR de estantería confirma el destino).
+  // Movimiento ofrecido por la última consulta; waiting: se tocó el botón y se
+  // muestra «escaneá la estantería». Escanear la estantería confirma igual.
   const [target, setTarget] = useState<MoveTarget | null>(null);
   const [waiting, setWaiting] = useState(false);
-  // Estanterías del depósito: se piden una vez, al primer movimiento.
+  // Estanterías del depósito: se piden al primer movimiento (con tiempo límite)
+  // y se guardan solo si vino alguna.
   const shelvesRef = useRef<Shelf[] | null>(null);
   const warehouse = warehouseLabel(route.params.warehouseId);
 
   const confirmMove = useCallback(async (raw: string, t: MoveTarget) => {
     try {
-      if (!shelvesRef.current) shelvesRef.current = (await fetchShelves()).shelves ?? [];
+      if (!shelvesRef.current) {
+        const list = (await fetchShelvesWithTimeout()).shelves ?? [];
+        if (list.length) shelvesRef.current = list;
+      }
     } catch (e) {
       setView(presentMoveError(t, failureOf(e)));
       signalScan("error");
       return;
     }
-    const check = checkDestination(matchShelfQr(shelvesRef.current, raw), t);
-    if (check.kind === "wrong" || check.kind === "unknown") {
+    const check = checkDestination(matchShelfQr(shelvesRef.current ?? [], raw), t);
+    if (check.kind !== "move") {
       setView(check.view);
       signalScan("error");
       return;
     }
-    if (check.kind !== "move") return;
     try {
       setView(presentMoved(t, await moveToShelfById(t.deliveryId, check.shelfId)));
       setTarget(null);
@@ -91,8 +96,13 @@ export default function PickerLookupScreen({ navigation, route }: Props) {
   const onScan = useCallback(async (raw: string) => {
     setProcessing(true);
     try {
-      if (waiting && target && isShelfQr(raw)) {
-        await confirmMove(raw, target);
+      if (isShelfQr(raw)) {
+        // Escanear la estantería que le toca es la confirmación natural.
+        if (target) await confirmMove(raw, target);
+        else {
+          setView(SHELF_WITHOUT_PACKAGE);
+          signalScan("error");
+        }
         return;
       }
       // Cualquier otra lectura es una consulta nueva (y cancela el movimiento).
@@ -112,7 +122,7 @@ export default function PickerLookupScreen({ navigation, route }: Props) {
     } finally {
       setProcessing(false);
     }
-  }, [waiting, target, canMove, confirmMove]);
+  }, [target, canMove, confirmMove]);
 
   return (
     <SafeScreen>
@@ -125,7 +135,7 @@ export default function PickerLookupScreen({ navigation, route }: Props) {
       <View style={styles.panel}>
         <ScrollView style={styles.scroll} contentContainerStyle={styles.panelContent} keyboardShouldPersistTaps="handled">
           {processing ? (
-            <Text style={styles.hint}>{waiting ? "Moviendo…" : "Consultando…"}</Text>
+            <Text style={styles.hint}>{target ? "Procesando…" : "Consultando…"}</Text>
           ) : view ? (
             <OutcomeCard view={view} />
           ) : (
@@ -141,10 +151,20 @@ export default function PickerLookupScreen({ navigation, route }: Props) {
               <Text style={styles.moveText}>Mover a {target.shelfCode}</Text>
             </Pressable>
           ) : null}
+          {!processing && target && !waiting ? (
+            <Text style={styles.orScan}>o escaneá directamente la estantería {target.shelfCode}</Text>
+          ) : null}
           {!processing && target && waiting ? (
             <View style={styles.waiting}>
               <Text style={styles.waitingText}>Escaneá la estantería {target.shelfCode} para confirmar.</Text>
-              <Pressable onPress={() => setWaiting(false)} hitSlop={10} accessibilityRole="button">
+              <Pressable
+                onPress={() => {
+                  setWaiting(false);
+                  setTarget(null);
+                }}
+                hitSlop={10}
+                accessibilityRole="button"
+              >
                 <Text style={styles.cancel}>Cancelar</Text>
               </Pressable>
             </View>
@@ -172,4 +192,5 @@ const styles = StyleSheet.create({
   waiting: { alignItems: "center", gap: 6, paddingVertical: 4 },
   waitingText: { color: AppTheme.colors.warning, fontSize: 14, fontWeight: "700", textAlign: "center" },
   cancel: { color: AppTheme.text.accent, fontSize: 14, fontWeight: "600" },
+  orScan: { color: AppTheme.text.secondary, fontSize: 13, textAlign: "center" },
 });

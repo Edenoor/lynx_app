@@ -80,12 +80,13 @@ const failure = (e: unknown, operation: "receive" | "move", raw: string): ScanOu
 // Devuelve el resultado y cuál queda como "último paquete" para una estantería.
 // `raw` viaja al servidor tal cual lo leyó la cámara.
 // colectaRouteId: la colecta que se está recibiendo (solo para paquetes).
-// sinColecta: recibir sin colecta aunque sea de una colecta de hoy.
+// avisarColecta: sin colecta elegida, que el servidor frene un paquete de una
+// colecta de hoy (lo pide solo la recepción del picker; el chofer no).
 export async function processScan(
   raw: string,
   pending: PendingPackage | null,
   colectaRouteId?: number | null,
-  sinColecta = false,
+  avisarColecta = false,
 ): Promise<{ outcome: ScanOutcome; pending: PendingPackage | null }> {
   if (isShelfQr(raw)) {
     if (!pending) return { outcome: { kind: "sequence", message: SHELF_FIRST }, pending: null };
@@ -100,7 +101,7 @@ export async function processScan(
   }
 
   try {
-    const result = await receivePackage(raw, colectaRouteId, sinColecta);
+    const result = await receivePackage(raw, colectaRouteId, avisarColecta);
     const status = receiveStatus(result);
     // Solo lo que está en planta se puede mover a otra estantería.
     const movable = result.shelf && (status === "received" || status === "alreadyHere");

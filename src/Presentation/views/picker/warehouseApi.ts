@@ -3,7 +3,7 @@
 // Picker de su perfil (admin_data.warehouse_id): acá no viaja ningún id de
 // Warehouse.
 
-import { getJson, postJsonWithTimeout, putJsonWithTimeout } from "../../config/Api";
+import { getJson, getJsonWithTimeout, postJsonWithTimeout, putJsonWithTimeout } from "../../config/Api";
 
 // Con poca señal en el depósito un pedido no puede quedar colgado. Recibir
 // puede consultar a Mercado Libre antes de responder: tiene más margen.
@@ -227,14 +227,15 @@ const unwrap = <T,>(res: any): T => {
 // envío si hace falta y lo estantea según el código postal.
 // Sin respuesta (timeout o sin red) rechaza con un Error común: el servidor
 // pudo haberlo ejecutado igual.
-// Con colecta elegida viaja colecta_route_id; sin ella el body es { qr }, y el
-// servidor puede frenar un paquete de una colecta de hoy (409
-// COLECTA_PENDIENTE). sinColecta: «Recibir igual, sin colecta» (sin_colecta).
-export const receivePackage = async (qr: string, colectaRouteId?: number | null, sinColecta = false) =>
+// Con colecta elegida viaja colecta_route_id; sin ella el body es { qr }.
+// avisarColecta (avisar_colecta): pedirle al servidor que frene un paquete de
+// una colecta de hoy (409 COLECTA_PENDIENTE) en vez de recibirlo sin colecta.
+// «Recibir igual» es reenviar sin pedirlo.
+export const receivePackage = async (qr: string, colectaRouteId?: number | null, avisarColecta = false) =>
   unwrap<ReceiveResult>(
     await postJsonWithTimeout(
       "/v2/warehouse/receive",
-      colectaRouteId ? { qr, colecta_route_id: colectaRouteId } : sinColecta ? { qr, sin_colecta: true } : { qr },
+      colectaRouteId ? { qr, colecta_route_id: colectaRouteId } : avisarColecta ? { qr, avisar_colecta: true } : { qr },
       RECEIVE_TIMEOUT_MS,
     ),
   );
@@ -264,6 +265,11 @@ export const moveToShelfById = async (deliveryId: number, shelfId: number) =>
 // siempre el depósito asignado al usuario (el mismo donde recibe) y no deja
 // ver estanterías de otro.
 export const fetchShelves = async () => unwrap<ShelvesResult>(await getJson("/v2/warehouse/shelves"));
+
+// La misma lista con tiempo límite: la pide «Consultar» en medio del escaneo,
+// y sin límite una red colgada dejaba la cámara trabada.
+export const fetchShelvesWithTimeout = async () =>
+  unwrap<ShelvesResult>(await getJsonWithTimeout("/v2/warehouse/shelves", LOOKUP_TIMEOUT_MS));
 
 export const fetchShelfContents = async (shelfId: number) =>
   unwrap<ShelfContents>(await getJson(`/v2/warehouse/shelves/${shelfId}/deliveries`));

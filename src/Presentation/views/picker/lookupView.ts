@@ -31,8 +31,11 @@ export function presentLookup(r: LookupResult): OutcomeView {
   const d = r.delivery;
   const problems = r.warnings.filter((w) => w.level === "warning").map((w) => w.text);
   const notes = r.warnings.filter((w) => w.level === "info" && !IN_TITLE.has(w.code)).map((w) => w.text);
+  // Verde solo si está todo en orden; amarillo si hay algo que mirar
+  // (fuera de lugar, ubicación dudosa) o si no está en planta.
+  const outOfPlant = r.warnings.some((w) => w.code === "NOT_IN_PLANT");
   return {
-    tone: "success",
+    tone: problems.length || outOfPlant ? "duplicate" : "success",
     title: title(r),
     shelf: `Le toca ${r.expected_shelf.code}`,
     lines: [
@@ -59,6 +62,9 @@ export function presentLookupError(failure: LookupFailure): OutcomeView {
   const { status, message } = failure;
   if (status === 401) return { ...base, title: "Tu sesión expiró", lines: [message] };
   if (status === 403) return { ...base, title: "Tu usuario no puede consultar", lines: [message] };
+  // El servidor usa 400 también para «sin depósito asignado / inactivo»;
+  // como en la recepción (errorCategory), el texto es lo único que lo distingue.
+  if (status === 400 && /dep[oó]sito|warehouse/i.test(message)) return { ...base, title: "Tu usuario no tiene un depósito activo", lines: [message] };
   if (status === 404) return { ...base, title: "El envío no está en Lynx", lines: [message] };
   if (status === 400 || status === 409 || status === 422) return { ...base, title: "No reconocemos esta etiqueta", lines: [message] };
   return { ...base, title: "Error del servidor: no se pudo consultar", lines: [message] };
@@ -75,6 +81,9 @@ export type MoveTarget = { deliveryId: number; tracking: string | null; from: st
 
 export function moveTarget(r: LookupResult, canMove: boolean): MoveTarget | null {
   if (!canMove || !r.current_shelf) return null;
+  // Sacarlo de una estantería real para mandarlo a «Sin clasificar» no es una
+  // corrección: eso lo decide alguien mirando el paquete, no la tarjeta.
+  if (r.expected_shelf.unclassified) return null;
   if (!r.warnings.some((w) => w.code === "MISPLACED")) return null;
   return {
     deliveryId: r.delivery.id,
@@ -85,20 +94,23 @@ export function moveTarget(r: LookupResult, canMove: boolean): MoveTarget | null
   };
 }
 
-// Qué hacer con un QR leído mientras se espera la estantería de destino:
+// Qué hacer con un QR de estantería (prefijo LYNX:SHELF:) cuando hay un
+// movimiento ofrecido; escanear la estantería es la confirmación:
 // - move: es la estantería que le toca; se mueve por id.
 // - wrong: es otra estantería del depósito; no se mueve.
 // - unknown: QR de estantería que no es de este depósito (o no existe).
-// - not_shelf: no es un QR de estantería (se toma como una consulta nueva).
+// - bad: tiene el prefijo pero no se puede leer el código.
 export type DestinationCheck =
   | { kind: "move"; shelfId: number }
   | { kind: "wrong"; view: OutcomeView }
   | { kind: "unknown"; view: OutcomeView }
-  | { kind: "not_shelf" };
+  | { kind: "bad"; view: OutcomeView };
 
 export function checkDestination(match: ShelfQrMatch, target: MoveTarget): DestinationCheck {
-  if (match.kind === "not_shelf") return { kind: "not_shelf" };
   const base = { shelf: `Le toca ${target.shelfCode}`, warnings: [], raw: null, tone: "duplicate" as const };
+  if (match.kind === "not_shelf") {
+    return { kind: "bad", view: { ...base, tone: "error", title: "No se pudo leer el QR de la estantería", lines: [`Volvé a escanear la estantería ${target.shelfCode}.`] } };
+  }
   if (match.kind === "unknown") {
     return { kind: "unknown", view: { ...base, title: "Esa estantería no es de este depósito", lines: [`Escaneá la estantería ${target.shelfCode}.`] } };
   }
@@ -131,3 +143,14 @@ export function presentMoveError(target: MoveTarget, failure: LookupFailure): Ou
   if (failure.status === 403) return { ...base, title: "Tu usuario no puede mover paquetes", lines: [failure.message] };
   return { ...base, title: "No se pudo mover", lines: [failure.message] };
 }
+
+// Un QR de estantería sin un paquete consultado antes (o con el paquete ya en
+// su lugar): en «Consultar» se escanean paquetes.
+export const SHELF_WITHOUT_PACKAGE: OutcomeView = {
+  tone: "error",
+  title: "Eso es una estantería",
+  shelf: null,
+  lines: ["Para consultar, escaneá la etiqueta de un paquete. Para mover uno, consultalo primero."],
+  warnings: [],
+  raw: null,
+};
