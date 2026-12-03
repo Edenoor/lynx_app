@@ -129,7 +129,8 @@ export default function PickerScanScreen({ navigation, route }: Props) {
   );
 }
 
-function OutcomeCard({ view }: { view: OutcomeView }) {
+// También la usa «Consultar» (PickerLookupScreen).
+export function OutcomeCard({ view }: { view: OutcomeView }) {
   const color = TONE_COLOR[view.tone];
   return (
     <View style={[styles.card, { borderColor: color }]}>

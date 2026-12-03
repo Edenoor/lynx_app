@@ -6,6 +6,7 @@ import PickerScanScreen from "../views/picker/PickerScanScreen";
 import PickerShelvesScreen from "../views/picker/PickerShelvesScreen";
 import PickerShelfDetailScreen from "../views/picker/PickerShelfDetailScreen";
 import PickerMisplacedScreen from "../views/picker/PickerMisplacedScreen";
+import PickerLookupScreen from "../views/picker/PickerLookupScreen";
 import PickerScanOptionsScreen from "../views/picker/PickerScanOptionsScreen";
 import PickerNotificationsScreen from "../views/picker/PickerNotificationsScreen";
 import PickerShelfScanScreen from "../views/picker/PickerShelfScanScreen";
@@ -56,6 +57,8 @@ export type PickerStackParamList = {
   PickerShelvesScreen: undefined;
   PickerShelfDetailScreen: { shelfId: number; code: string; warehouseId: number | null };
   PickerMisplacedScreen: undefined;
+  // «Consultar»: solo lectura, a qué estantería va un paquete y dónde está.
+  PickerLookupScreen: { warehouseId: number | null };
   // deliveryId: id interno del envío (no el tracking).
   PickerMoveShelfScreen: {
     deliveryId: number;
@@ -90,6 +93,7 @@ export const PickerStackNavigator = () => {
     <Stack.Screen name="PickerShelvesScreen" component={PickerShelvesScreen} />
     <Stack.Screen name="PickerShelfDetailScreen" component={PickerShelfDetailScreen} />
     <Stack.Screen name="PickerMisplacedScreen" component={PickerMisplacedScreen} />
+    <Stack.Screen name="PickerLookupScreen" component={PickerLookupScreen} />
     <Stack.Screen name="PickerMoveShelfScreen" component={PickerMoveShelfScreen} />
     <Stack.Screen name="PickerBaulScreen" component={PickerBaulScreen} />
     <Stack.Screen name="PickerBaulDriverScreen" component={PickerBaulDriverScreen} />

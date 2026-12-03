@@ -9,6 +9,8 @@ import { getJson, postJsonWithTimeout, putJsonWithTimeout } from "../../config/A
 // puede consultar a Mercado Libre antes de responder: tiene más margen.
 const RECEIVE_TIMEOUT_MS = 20_000;
 const MOVE_TIMEOUT_MS = 15_000;
+// Consultar solo lee la base (no llama a Mercado Libre).
+const LOOKUP_TIMEOUT_MS = 15_000;
 
 // Prefijo de las etiquetas QR de estantería (shelfService del servidor).
 const SHELF_QR_PREFIX = "LYNX:SHELF:";
@@ -169,6 +171,30 @@ export type MisplacedPackage = {
 };
 export type MisplacedResult = { warehouse_id: number; deliveries: MisplacedPackage[] };
 
+// «Consultar» (POST /v2/warehouse/lookup): dónde le toca ir a un paquete y
+// dónde está, sin registrar nada. Los textos de los avisos vienen del servidor.
+export type LookupShelf = { id: number; code: string; name: string | null; unclassified: boolean };
+export type LookupWarning = { code: string; level: "warning" | "info"; text: string };
+export type LookupResult = {
+  delivery: {
+    id: number;
+    tracking: string | null;
+    lynx_code: string | null;
+    store: string | null;
+    receiver: string | null;
+    address: string | null;
+    locality: string | null;
+    postal_code: string | null;
+    ops_status: string | null;
+    has_coords: boolean;
+  };
+  // matched_by: qué decidió la estantería (polígono, CP, o ninguno = Sin clasificar).
+  expected_shelf: LookupShelf & { matched_by: "polygon" | "postal_code" | null };
+  by_postal_code: LookupShelf | null;
+  current_shelf: (LookupShelf & { warehouse_id: number }) | null;
+  warnings: LookupWarning[];
+};
+
 // El status viaja para que la pantalla distinga sesión (401), permiso (403) y
 // custodia o estado (409) sin interpretar el texto.
 export class WarehouseApiError extends Error {
@@ -200,6 +226,11 @@ export const receivePackage = async (qr: string, colectaRouteId?: number | null)
       RECEIVE_TIMEOUT_MS,
     ),
   );
+
+// Consultar un paquete: el texto crudo del QR, como en la recepción. Solo
+// lectura: no da de alta envíos, no lo estantea ni guarda el QR.
+export const lookupPackage = async (qr: string) =>
+  unwrap<LookupResult>(await postJsonWithTimeout("/v2/warehouse/lookup", { qr }, LOOKUP_TIMEOUT_MS));
 
 // Colectas de un día (AAAA-MM-DD, día de Argentina), abiertas o cerradas.
 export const fetchColectas = async (date: string) =>

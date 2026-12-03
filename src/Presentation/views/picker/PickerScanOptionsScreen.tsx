@@ -1,8 +1,8 @@
 // src/Presentation/views/picker/PickerScanOptionsScreen.tsx
 // Qué operación de escaneo quiere hacer el Picker (misma pantalla que la del
-// chofer, con sus propias acciones). Recepcionar, Recepcionar colecta, Baúl y
-// Mover de estantería son reales; Consultar espera un endpoint de consulta y
-// las otras dos son maquetas sin guardado.
+// chofer, con sus propias acciones). Recepcionar, Recepcionar colecta, Baúl,
+// Mover de estantería y Consultar (solo lectura) son reales; las otras dos son
+// maquetas sin guardado.
 
 import React, { useContext } from "react";
 import { ImageBackground, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
@@ -27,7 +27,9 @@ export default function PickerScanOptionsScreen({ navigation, route }: Props) {
   // «operar baúl». Lo que no puede hacer no se le ofrece.
   const puedeRecibir = hasPermission(user, PERMISSION.RECIBIR);
   const puedeBaul = hasPermission(user, PERMISSION.BAUL_OPERAR);
-  const needs: Record<string, boolean> = { receive: puedeRecibir, receiveColecta: puedeRecibir, move: puedeRecibir, baul: puedeBaul };
+  // Consultar pide ver el depósito (el mismo permiso que Estanterías).
+  const puedeVer = hasPermission(user, PERMISSION.DEPOSITO_VER);
+  const needs: Record<string, boolean> = { receive: puedeRecibir, receiveColecta: puedeRecibir, move: puedeRecibir, baul: puedeBaul, lookup: puedeVer };
 
   return (
     <ImageBackground
@@ -79,14 +81,11 @@ export default function PickerScanOptionsScreen({ navigation, route }: Props) {
                 onPress: () => navigation.navigate("PickerShelfScanScreen", { warehouseId, purpose: "move" }),
               },
               {
-                // Sin un endpoint de consulta de solo lectura daría falsos
-                // "no encontrado": no se abre el escáner.
+                // Solo lectura: a qué estantería va el paquete y en cuál está.
                 key: "lookup",
                 icon: "search-outline",
                 label: "Consultar",
-                note: "Próximamente",
-                disabled: true,
-                onPress: () => {},
+                onPress: () => navigation.navigate("PickerLookupScreen", { warehouseId }),
               },
               {
                 key: "bulky",
