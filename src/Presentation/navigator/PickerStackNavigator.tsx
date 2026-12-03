@@ -50,6 +50,9 @@ export type PickerStackParamList = {
     // Recepción por colecta: cada paquete viaja con colecta_route_id = routeId.
     // date: el día de la lista de colectas (AAAA-MM-DD, Argentina).
     colecta?: { routeId: number; date: string; name: string };
+    // Etiqueta a recibir apenas se abre (el atajo «Ir a la colecta» cuando
+    // «Recepcionar» frenó un paquete de una colecta).
+    autoQr?: string;
   };
   // Recepción por colecta: lista del día y detalle de una.
   PickerColectasScreen: { warehouseId: number | null };

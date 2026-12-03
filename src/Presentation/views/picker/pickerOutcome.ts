@@ -72,6 +72,10 @@ export function presentOutcome(outcome: ScanOutcome, warehouse: string, withCole
     case "sequence":
       return { ...base, tone: "error", title: outcome.message };
 
+    case "colectaPending":
+      // Amarillo: no es un error, es un freno para no recibirlo fuera de su colecta.
+      return { ...base, tone: "duplicate", title: "Es de una colecta: no lo recibí", lines: [outcome.message] };
+
     case "moved":
       // Misma estantería (from = destino): el servidor no registra movimiento.
       if (outcome.from === outcome.to) {

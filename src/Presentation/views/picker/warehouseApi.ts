@@ -196,18 +196,28 @@ export type LookupResult = {
 };
 
 // El status viaja para que la pantalla distinga sesión (401), permiso (403) y
-// custodia o estado (409) sin interpretar el texto.
+// custodia o estado (409) sin interpretar el texto. code y body: el código
+// propio del servidor y la respuesta entera, para los errores que traen datos
+// (COLECTA_PENDIENTE trae las colectas a ofrecer).
 export class WarehouseApiError extends Error {
   status: number;
-  constructor(message: string, status: number) {
+  code: string | null;
+  body: any;
+  constructor(message: string, status: number, code: string | null = null, body: any = null) {
     super(message);
     this.status = status;
+    this.code = code;
+    this.body = body;
   }
 }
 
+// Colecta de hoy que el servidor ofrece cuando «Recepcionar» sin colecta
+// frena un paquete (409 COLECTA_PENDIENTE).
+export type PendingColecta = { route_id: number; route_stop_id: number; name: string; store_name: string | null };
+
 const unwrap = <T,>(res: any): T => {
   if (!res || res.ok === false) {
-    throw new WarehouseApiError(res?.error || res?.message || "Error del servidor", Number(res?.status ?? 0));
+    throw new WarehouseApiError(res?.error || res?.message || "Error del servidor", Number(res?.status ?? 0), typeof res?.code === "string" ? res.code : null, res ?? null);
   }
   return res as T;
 };
@@ -217,12 +227,14 @@ const unwrap = <T,>(res: any): T => {
 // envío si hace falta y lo estantea según el código postal.
 // Sin respuesta (timeout o sin red) rechaza con un Error común: el servidor
 // pudo haberlo ejecutado igual.
-// Con colecta elegida viaja colecta_route_id; sin ella el body es { qr }, como siempre.
-export const receivePackage = async (qr: string, colectaRouteId?: number | null) =>
+// Con colecta elegida viaja colecta_route_id; sin ella el body es { qr }, y el
+// servidor puede frenar un paquete de una colecta de hoy (409
+// COLECTA_PENDIENTE). sinColecta: «Recibir igual, sin colecta» (sin_colecta).
+export const receivePackage = async (qr: string, colectaRouteId?: number | null, sinColecta = false) =>
   unwrap<ReceiveResult>(
     await postJsonWithTimeout(
       "/v2/warehouse/receive",
-      colectaRouteId ? { qr, colecta_route_id: colectaRouteId } : { qr },
+      colectaRouteId ? { qr, colecta_route_id: colectaRouteId } : sinColecta ? { qr, sin_colecta: true } : { qr },
       RECEIVE_TIMEOUT_MS,
     ),
   );

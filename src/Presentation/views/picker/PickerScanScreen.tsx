@@ -3,9 +3,12 @@
 // su resultado en la tarjeta de abajo y la cámara queda lista para la
 // siguiente, sin diálogos que cerrar. Paquete → se recibe y se estantea según
 // su CP; estantería → se mueve ahí el último paquete leído.
+// Sin colecta elegida, si el paquete es de una colecta de hoy el servidor lo
+// frena: la tarjeta ofrece ir a esa colecta (y lo recibe ahí) o «Recibir
+// igual, sin colecta» con confirmación.
 
-import React, { useCallback, useEffect, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useIsFocused } from "@react-navigation/native";
 import * as Clipboard from "expo-clipboard";
@@ -16,11 +19,12 @@ import { SafeScreen } from "../../components/SafeScreen";
 import type { PickerStackParamList } from "../../navigator/PickerStackNavigator";
 import { PendingPackage, processScan, ScanOutcome } from "./pickerScan";
 import { OutcomeTone, OutcomeView, presentOutcome } from "./pickerOutcome";
-import { loadErrorMessage, fetchColectas, type Colecta } from "./warehouseApi";
+import { loadErrorMessage, fetchColectas, type Colecta, type PendingColecta } from "./warehouseApi";
 import { applyAttribution, findColecta } from "./colecta";
 import { ColectaProgress } from "./ColectaProgress";
 import { PickerHeader, warehouseLabel } from "./pickerUi";
 import { signalScan } from "../../config/ScanSound";
+import { todayIso } from "../driver/routes/routesApi";
 
 type Props = NativeStackScreenProps<PickerStackParamList, "PickerScanScreen">;
 
@@ -39,7 +43,7 @@ export default function PickerScanScreen({ navigation, route }: Props) {
   const [processing, setProcessing] = useState(false);
   const [outcome, setOutcome] = useState<ScanOutcome | null>(null);
   const [pending, setPending] = useState<PendingPackage | null>(null);
-  const { warehouseId, target, colecta: chosen } = route.params;
+  const { warehouseId, target, colecta: chosen, autoQr } = route.params;
   const colectaRouteId = chosen?.routeId ?? null;
   const warehouse = warehouseLabel(warehouseId);
   const view = outcome ? presentOutcome(outcome, warehouse, !!chosen) : null;
@@ -69,11 +73,11 @@ export default function PickerScanScreen({ navigation, route }: Props) {
 
   // processScan no tira errores (los devuelve como resultado); el finally
   // garantiza igual que la pantalla no quede en "Procesando…".
-  const onScan = useCallback(
-    async (raw: string) => {
+  const run = useCallback(
+    async (raw: string, sinColecta = false) => {
       setProcessing(true);
       try {
-        const r = await processScan(raw, pending, colectaRouteId);
+        const r = await processScan(raw, pending, colectaRouteId, sinColecta);
         setOutcome(r.outcome);
         setPending(r.pending);
         if (colectaRouteId && r.outcome.kind === "received") {
@@ -90,6 +94,32 @@ export default function PickerScanScreen({ navigation, route }: Props) {
     },
     [pending, warehouse, colectaRouteId],
   );
+  const onScan = useCallback((raw: string) => run(raw), [run]);
+
+  // Atajo desde el freno: la etiqueta se recibe en esta colecta al abrir.
+  const autoDone = useRef(false);
+  useEffect(() => {
+    if (!autoQr || !colectaRouteId || autoDone.current) return;
+    autoDone.current = true;
+    run(autoQr);
+  }, [autoQr, colectaRouteId, run]);
+
+  const goToColecta = (c: PendingColecta, raw: string) =>
+    navigation.push("PickerScanScreen", {
+      warehouseId,
+      colecta: { routeId: c.route_id, date: todayIso(), name: c.name },
+      autoQr: raw,
+    });
+
+  const receiveAnyway = (raw: string) =>
+    Alert.alert(
+      "¿Recibir sin colecta?",
+      "El paquete va a quedar en planta sin sumarse a ninguna colecta, y coordinación lo va a tener que asignar a mano.",
+      [
+        { text: "Cancelar", style: "cancel" },
+        { text: "Recibir igual", style: "destructive", onPress: () => run(raw, true) },
+      ],
+    );
 
   return (
     <SafeScreen>
@@ -120,6 +150,23 @@ export default function PickerScanScreen({ navigation, route }: Props) {
           ) : (
             <Text style={styles.hint}>Escaneá la etiqueta del paquete (Mercado Libre o Lynx).</Text>
           )}
+          {!processing && outcome?.kind === "colectaPending" ? (
+            <View style={styles.actions}>
+              {outcome.colectas.map((c) => (
+                <Pressable
+                  key={c.route_stop_id}
+                  style={styles.primary}
+                  onPress={() => goToColecta(c, outcome.raw)}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.primaryText}>Ir a la colecta {c.name}</Text>
+                </Pressable>
+              ))}
+              <Pressable onPress={() => receiveAnyway(outcome.raw)} hitSlop={10} accessibilityRole="button">
+                <Text style={styles.secondary}>Recibir igual, sin colecta</Text>
+              </Pressable>
+            </View>
+          ) : null}
           {!processing && pending ? (
             <Text style={styles.next}>Para moverlo, escaneá la estantería. Si no, seguí con el próximo paquete.</Text>
           ) : null}
@@ -186,6 +233,10 @@ const styles = StyleSheet.create({
   panelContent: { padding: AppTheme.spacing.md, gap: 8 },
   hint: { color: AppTheme.text.secondary, fontSize: 15, textAlign: "center", marginVertical: 16 },
   next: { color: AppTheme.text.accent, fontSize: 13, textAlign: "center" },
+  actions: { gap: 10, alignItems: "stretch" },
+  primary: { backgroundColor: AppTheme.colors.primary, borderRadius: AppTheme.radius.md, paddingVertical: 14, alignItems: "center" },
+  primaryText: { color: AppTheme.text.onPrimary, fontSize: 16, fontWeight: "700" },
+  secondary: { color: AppTheme.text.accent, fontSize: 14, fontWeight: "600", textAlign: "center", paddingVertical: 4 },
   card: { borderWidth: 2, borderRadius: AppTheme.radius.lg, padding: AppTheme.spacing.md, gap: 4, backgroundColor: AppTheme.surfaces.card },
   cardTitle: { fontSize: 17, fontWeight: "800" },
   shelf: { fontSize: 30, fontWeight: "800" },

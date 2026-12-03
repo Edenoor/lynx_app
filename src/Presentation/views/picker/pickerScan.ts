@@ -4,7 +4,7 @@
 // el último paquete leído. Las reglas de custodia y estado son del servidor:
 // acá solo se clasifica lo que responde, sin tocar lo que leyó la cámara.
 
-import { isShelfQr, moveToShelf, receivePackage, ReceiveResult, WarehouseApiError } from "./warehouseApi";
+import { isShelfQr, moveToShelf, PendingColecta, receivePackage, ReceiveResult, WarehouseApiError } from "./warehouseApi";
 
 export type PendingPackage = { id: number; tracking: string | null };
 
@@ -32,6 +32,9 @@ export type ScanOutcome =
   | { kind: "error"; category: ErrorCategory; message: string; status: number | null; raw: string | null; operation: "receive" | "move" }
   // Estantería escaneada sin un paquete antes.
   | { kind: "sequence"; message: string }
+  // «Recepcionar» sin colecta frenó un paquete de una colecta de hoy: no se
+  // recibió. raw: la etiqueta, para recibirla en la colecta o «igual».
+  | { kind: "colectaPending"; message: string; colectas: PendingColecta[]; raw: string }
   // Sin respuesta (timeout o sin red): el servidor pudo haberlo ejecutado.
   // Repetir es seguro: recibir de nuevo solo informa dónde está, y mover a la
   // misma estantería no cambia nada.
@@ -77,10 +80,12 @@ const failure = (e: unknown, operation: "receive" | "move", raw: string): ScanOu
 // Devuelve el resultado y cuál queda como "último paquete" para una estantería.
 // `raw` viaja al servidor tal cual lo leyó la cámara.
 // colectaRouteId: la colecta que se está recibiendo (solo para paquetes).
+// sinColecta: recibir sin colecta aunque sea de una colecta de hoy.
 export async function processScan(
   raw: string,
   pending: PendingPackage | null,
   colectaRouteId?: number | null,
+  sinColecta = false,
 ): Promise<{ outcome: ScanOutcome; pending: PendingPackage | null }> {
   if (isShelfQr(raw)) {
     if (!pending) return { outcome: { kind: "sequence", message: SHELF_FIRST }, pending: null };
@@ -95,13 +100,22 @@ export async function processScan(
   }
 
   try {
-    const result = await receivePackage(raw, colectaRouteId);
+    const result = await receivePackage(raw, colectaRouteId, sinColecta);
     const status = receiveStatus(result);
     // Solo lo que está en planta se puede mover a otra estantería.
     const movable = result.shelf && (status === "received" || status === "alreadyHere");
     const next = movable ? { id: result.delivery.id, tracking: result.delivery.tracking } : null;
     return { outcome: { kind: "received", status, result }, pending: next };
   } catch (e) {
+    const pendingColectas = colectaPendingOf(e);
+    if (pendingColectas) return { outcome: { kind: "colectaPending", message: (e as Error).message, colectas: pendingColectas, raw }, pending: null };
     return { outcome: failure(e, "receive", raw), pending: null };
   }
+}
+
+// Las colectas de un 409 COLECTA_PENDIENTE, o null si el error es otro.
+export function colectaPendingOf(e: unknown): PendingColecta[] | null {
+  if (!(e instanceof WarehouseApiError) || e.code !== "COLECTA_PENDIENTE") return null;
+  const list = e.body?.colectas;
+  return Array.isArray(list) && list.length ? (list as PendingColecta[]) : null;
 }

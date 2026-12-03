@@ -86,5 +86,10 @@ eq("un 409 no es duplicado: muestra el motivo del servidor", presentOutcome(err(
   eq("400 colecta_route_id inválido: mismo título", short(err("identification", 400, "colecta_route_id inválido")), "error: La colecta elegida no existe: no se recibió");
 }
 
+// «Recepcionar» sin colecta frenó un paquete de una colecta de hoy: amarillo, no rojo.
+const freno = presentOutcome({ kind: "colectaPending", message: "Este paquete es de la colecta CENTRO TARDE: recibilo con «Recepcionar colecta».", colectas: [{ route_id: 12592, route_stop_id: 5, name: "CENTRO TARDE", store_name: "Tienda" }], raw: "{}" }, WH);
+eq("colecta pendiente: amarillo y no recibido", [freno.tone, freno.title], ["duplicate", "Es de una colecta: no lo recibí"]);
+eq("colecta pendiente: el texto del servidor", freno.lines, ["Este paquete es de la colecta CENTRO TARDE: recibilo con «Recepcionar colecta»."]);
+
 if (failed) { console.log(`\n${failed} pruebas fallaron`); process.exit(1); }
 console.log("\nTodas las pruebas pasaron");
