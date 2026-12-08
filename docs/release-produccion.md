@@ -4,41 +4,47 @@
 
 | | |
 |---|---|
-| Versión | **1.1.2** (versionCode 14), tag `mobile-v1.1.2`, rama `main` |
-| Build EAS | `9a03f748-901f-4f76-bb88-9bb2f9f2698b` |
+| Versión | **1.1.2** (versionCode 15), tag `mobile-v1.1.2-b15`, rama `main` (`3f4ff75`) |
+| Build EAS | `eb31d1e0-1751-404c-91b8-525c3b25c1ea` |
+| APK | https://expo.dev/artifacts/eas/oKBCYV0HhxAxWkFNyBkxumou49NeMT04UZ6EykZc0-Q.apk (SHA-256 `af4a1890…02a6d83`) |
 | Runtime | `c906f736b0108e8bc2ddd5d18cee60409458cf0c` |
 | Canal | `production` |
-| Incluye | Picker: Consultar paquete y freno de colecta; colectas con confirmación independiente de hoy y mañana; todo lo de 1.1.1 |
+| Incluye | Picker: tamaño del paquete al recibir; Consultar paquete y freno de colecta; colectas con confirmación independiente de hoy y mañana; todo lo de 1.1.1 |
 
 Las OTA del canal `production` solo llegan a teléfonos con el mismo runtime.
 
-APK anterior: 1.1.1 (versionCode 13, tag `mobile-v1.1.1`, build `c209f838`,
-runtime `7416ebaf`), con la OTA `247813b4` (colectas). Sigue recibiendo OTA solo
-si se publican desde código con runtime `7416ebaf`. Respaldo previo: 1.1.0 (tag
-`mobile-v1.1.0`, build `308536a0`, runtime `aae3475b`), que no se distribuyó.
+APK anteriores que siguen en la calle:
+
+- 1.1.2 (versionCode 14, tag `mobile-v1.1.2`, build `9a03f748`): mismo runtime
+  `c906f736`, recibe las mismas OTA que el 15.
+- 1.1.1 (versionCode 13, tag `mobile-v1.1.1`, build `c209f838`, runtime
+  `7416ebaf`): recibe OTA solo si se publican con runtime `7416ebaf` (ver «OTA
+  a un runtime anterior»).
+
+Respaldo previo: 1.1.0 (tag `mobile-v1.1.0`, build `308536a0`, runtime
+`aae3475b`), que no se distribuyó.
 
 ### Runtimes en la calle y su OTA
 
 | Runtime | APK | OTA vigente en `production` | Se publica desde |
 |---|---|---|---|
-| `c906f736` | 1.1.2 (14) | ninguna: corre lo embebido (`dee3c1f`) | `main` |
-| `7416ebaf` | 1.1.1 (13) | `247813b4` (27-nov, commit `15c670a`) | worktree `lynx_app-ota-1.1.1` (ver «OTA a un runtime anterior») |
+| `c906f736` | 1.1.2 (14 y 15) | `78633971-c9c5-430b-8b3c-772b4c91f6b6` (8-dic, commit `3f4ff75`, update Android `01a25675`) | `main` |
+| `7416ebaf` | 1.1.1 (13) | `e112294a-3c48-444c-bfa9-9a1d2d6eb289` (8-dic, commit `72475b9`, update Android `01a25677`) | worktree desde `main` (ver «OTA a un runtime anterior») |
 
-## Release en preparación: tamaño del paquete
+## Release 8-dic: tamaño del paquete
 
-- `main` con `feat/picker-tamano` (`571dad3`, fast-forward) y sus pruebas de
-  pantalla. Solo JS: mismo runtime `c906f736` (`fingerprint:compare` contra
-  `9a03f748` coincide).
-- Sale por OTA a `c906f736` y a `7416ebaf`, y como APK **1.1.2 (versionCode
-  15)**: misma versión, mismo runtime, se instala encima.
-- **Requiere el backend en producción** (`Beltrameme/LynxLogistic`, commit
-  `8e475e3` o posterior): `PUT /v2/warehouse/deliveries/:id/size` y las
-  columnas `delivery_status.package_size`, `package_size_at` y
-  `package_size_by`. Sin ese backend la recepción no cambia, pero tocar un
-  tamaño avisa que no se guardó. Desplegar el código del backend sin la
-  migración rompe `POST /v2/warehouse/receive` (lee `package_size`).
-- Orden: confirmar backend → OTA `c906f736` → OTA `7416ebaf` → APK 15 → tag
-  `mobile-v1.1.2-b15` → actualizar esta tabla.
+- `feat/picker-tamano` (`571dad3`) integrado en `main` por fast-forward, con
+  sus pruebas de pantalla. Solo JS: mismo runtime `c906f736`.
+- Backend requerido (`Beltrameme/LynxLogistic` `8e475e3` o posterior, con la
+  migración de `delivery_status.package_size`, `package_size_at` y
+  `package_size_by`): confirmado en producción por Lean antes de publicar.
+  Desplegar ese backend sin la migración rompe `POST /v2/warehouse/receive`.
+- Publicado: OTA `c906f736` → OTA `7416ebaf` → APK 1.1.2 (15) → tag
+  `mobile-v1.1.2-b15`. Verificado: el servidor de updates entrega cada OTA a
+  su runtime; el APK tiene la firma `47cd1373…783c879`, paquete
+  `com.beltrameme.wynflexfe`, versionCode 15, canal `production`,
+  `usesCleartextTraffic=false`, runtime `c906f736` y solo la API de
+  producción en el bundle.
 
 ## Ramas
 
@@ -114,7 +120,7 @@ git status            # sin cambios salvo strings.xml (saltos de línea)
 
 # 1. El runtime local tiene que coincidir con el del APK vigente.
 EXPO_PUBLIC_API_URL=https://api.wynflex.com.ar \
-  npx eas-cli@20.1.0 fingerprint:compare --build-id 9a03f748-901f-4f76-bb88-9bb2f9f2698b
+  npx eas-cli@20.1.0 fingerprint:compare --build-id eb31d1e0-1751-404c-91b8-525c3b25c1ea
 
 # 2. Revisar el bundle: tiene que traer solo la API de producción.
 rm -rf /tmp/lynx-ota && EXPO_PUBLIC_API_URL=https://api.wynflex.com.ar \
@@ -149,10 +155,12 @@ Entre 1.1.1 y 1.1.2 lo único nativo que cambió es el número de versión
 runtime `7416ebaf`. Se publica desde un worktree aparte, nunca desde `main`:
 
 ```sh
-# Una vez: worktree con los mismos bytes que main y su propio node_modules
-# (un enlace a node_modules cambia el fingerprint).
+# Worktree con los mismos bytes que main y su propio node_modules (un enlace
+# a node_modules cambia el fingerprint). Ocupa ~6,5 GB: se crea para cada
+# publicación y se borra al terminar.
 git -c core.autocrlf=false worktree add --detach ../lynx_app-ota-1.1.1 <commit>
 #   copiar los archivos versionados de main byte a byte, .env y node_modules
+#   (robocopy /E /MT:32; exit 1 de robocopy es éxito)
 
 # En el worktree, sin commitear: 1.1.2 → 1.1.1 en app.json ("version") y en
 # android/app/build.gradle (versionName), respetando los CRLF del archivo.
@@ -161,6 +169,9 @@ EXPO_PUBLIC_API_URL=https://api.wynflex.com.ar \
   npx eas-cli@20.1.0 fingerprint:compare --build-id c209f838-8a12-4049-a276-7d11062a5e4d
 #   tiene que decir «matches» con 7416ebaf; si no, no publicar
 # Revisar el bundle (paso 2 de arriba) y publicar con --clear-cache.
+
+# Al terminar, desde main:
+git worktree remove --force ../lynx_app-ota-1.1.1 && git worktree prune
 ```
 
 El usuario de 1.1.1 sigue viendo «Lynx 1.1.1» en Perfil (la versión es
@@ -169,11 +180,13 @@ nativa) y recibe el mismo JS que 1.1.2.
 ### Rollback por runtime
 
 - Frenar descargas nuevas: `npx eas-cli@20.1.0 channel:pause production`.
-- `7416ebaf`: `update:republish --group 247813b4-ac24-43a3-afd7-d249671814ce
-  --destination-channel production` (vuelve a la OTA de colectas).
-- `c906f736`: `update:roll-back-to-embedded --channel production -p android
-  --runtime-version c906f736b0108e8bc2ddd5d18cee60409458cf0c`. Con el APK 15
-  instalado, «lo embebido» ya trae el tamaño; con el 14, vuelve a `dee3c1f`.
+- `7416ebaf` (vigente `e112294a`): `update:republish --group
+  247813b4-ac24-43a3-afd7-d249671814ce --destination-channel production`
+  (vuelve a la OTA de colectas, sin tamaño).
+- `c906f736` (vigente `78633971`): `update:roll-back-to-embedded --channel
+  production -p android --runtime-version
+  c906f736b0108e8bc2ddd5d18cee60409458cf0c`. Con el APK 15 instalado, «lo
+  embebido» ya trae el tamaño; con el 14, vuelve a `dee3c1f`.
 - Cada teléfono necesita dos arranques en frío.
 
 ### Saltos de línea y runtime
@@ -218,7 +231,9 @@ versionCode menor: el oficial se instala encima como actualización.
   Se conserva la sesión.
 - APK de TEST (`test` v8, `mvp-test` v10/v11): **cerrar sesión antes** de
   instalar (o borrar los datos de la app). La sesión guardada es de TEST.
-- APK 1.1.0 (versionCode 12, piloto) y 1.1.1 (versionCode 13): instalar encima.
+- APK 1.1.0 (versionCode 12, piloto), 1.1.1 (versionCode 13) y 1.1.2
+  (versionCode 14): instalar encima. Los de 1.1.1 y 1.1.2 (14) ya reciben el
+  tamaño por OTA; el APK 15 no es obligatorio para ellos.
 
 Los APK anteriores están en otros canales (`test`, `preview`,
 `picker-preview`, `mvp-test`) y no reciben las OTA de `production`: cada
