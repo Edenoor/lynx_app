@@ -1493,6 +1493,59 @@ const setDriverApi = () => {
       check("Freno: después la cámara queda lista", all(tree, (x) => x.type === "CameraView").length === 1);
     }
 
+    // Tamaño del paquete al recibir (PUT /v2/warehouse/deliveries/:id/size):
+    // «Chico» marcado, un toque guarda el otro, sin frenar el escaneo.
+    {
+      const js = JSON.stringify;
+      const rec = (id: number, already: boolean, size?: string | null) => ({
+        ok: true, delivery: { id, tracking: String(46300 + id), store: "Tienda Uno", receiver: "Ana", direccion: null, postal_code: "1000", tipo_envio: "flex", is_turbo: false, ...(size === undefined ? {} : { size }) },
+        shelf: { id: 3, code: "NORTE-1", name: null, unclassified: false, suggested: null },
+        ops: already ? { from: "SHELVED", to: "SHELVED", transitions: [], already_here: true } : { from: "ENTERED", to: "SHELVED", transitions: ["ARRIVED_WAREHOUSE", "SHELVED"], already_here: false },
+        alerts: [],
+      });
+      const sizes = (t: any) => byLabel(t, "Tamaño ").map((x) => textOf(x));
+      const marked = (t: any) => byLabel(t, "Tamaño ").filter((x) => x.props.accessibilityState?.selected).map((x) => textOf(x));
+      const puts = () => api.bodies.filter(([k]) => k.startsWith("PUT"));
+      const frenado = { ok: false, status: 409, code: "COLECTA_PENDIENTE", error: "Este paquete es de la colecta MAÑANERO 02 de hoy.",
+        colectas: [{ route_id: 586, route_stop_id: 2, name: "MAÑANERO 02", store_name: "Dress" }] };
+
+      api.calls = []; api.bodies = []; alerts.length = 0;
+      api.replies = {
+        "POST /v2/warehouse/receive": [rec(1, false), rec(2, true, "GRANDE"), rec(3, false, null), rec(4, false), { ok: false, status: 404, error: "El envío no está en Lynx" }, frenado],
+        "PUT /v2/warehouse/deliveries/1/size": { ok: true, delivery: { id: 1, size: "MEDIANO" } },
+        "PUT /v2/warehouse/deliveries/3/size": { ok: false, status: 404, error: "Not Found" },
+        "PUT /v2/warehouse/deliveries/4/size": new Error("sin red"),
+      };
+      let tree = await mount(RealReact.createElement(PickerScan, { navigation: nav, route: { params: { warehouseId: 1 } } }));
+      check("Tamaño: sin lectura no se ofrece", sizes(tree).length === 0);
+      tree = await read(tree, "46301");
+      check("Tamaño: recién recibido ofrece los cuatro con «Chico» marcado", same(sizes(tree), ["Chico", "Mediano", "Grande", "Extra grande"]) && same(marked(tree), ["Chico"]), `${js(sizes(tree))} | ${js(marked(tree))}`);
+      check("Tamaño: recibir no manda el tamaño", puts().length === 0, js(api.bodies));
+      byLabel(tree, "Tamaño Mediano")[0].props.onPress(); tree = await settle();
+      check("Tamaño: tocar «Mediano» lo guarda por id del envío", same(puts(), [["PUT /v2/warehouse/deliveries/1/size", { size: "MEDIANO" }]]) && same(marked(tree), ["Mediano"]), js(api.bodies));
+      byLabel(tree, "Tamaño Mediano")[0].props.onPress(); tree = await settle();
+      check("Tamaño: tocar el ya marcado no vuelve a pedir", puts().length === 1, js(api.bodies));
+      check("Tamaño: marcar no frena el escaneo (cámara lista, sin diálogos)", all(tree, (x) => x.type === "CameraView").length === 1 && alerts.length === 0);
+
+      tree = await read(tree, "46302");
+      check("Tamaño: ya en planta muestra el que tenía", same(marked(tree), ["Grande"]), js(marked(tree)));
+      tree = await read(tree, "46303");
+      check("Tamaño: la lectura siguiente arranca otra vez en «Chico»", same(marked(tree), ["Chico"]), js(marked(tree)));
+      byLabel(tree, "Tamaño Extra grande")[0].props.onPress(); tree = await settle();
+      check("Tamaño: servidor sin el contrato: vuelve al anterior y avisa", same(marked(tree), ["Chico"]) && textOf(tree).includes("No se guardó el tamaño") && colorOf(tree, "Ingresó a planta") === AppTheme.colors.success, textOf(tree).slice(0, 400));
+      tree = await read(tree, "46304");
+      check("Tamaño: el aviso no pasa a la lectura siguiente", !textOf(tree).includes("No se guardó el tamaño") && same(marked(tree), ["Chico"]));
+      byLabel(tree, "Tamaño Grande")[0].props.onPress(); tree = await settle();
+      check("Tamaño: sin red vuelve al anterior y avisa", same(marked(tree), ["Chico"]) && textOf(tree).includes("No se guardó el tamaño"), textOf(tree).slice(0, 400));
+      check("Tamaño: un fallo no reintenta solo", puts().length === 3, js(puts()));
+
+      tree = await read(tree, "46305");
+      check("Tamaño: un error de recepción no ofrece tamaño", sizes(tree).length === 0 && textOf(tree).includes("El envío no está en Lynx"));
+      tree = await read(tree, "46306");
+      check("Tamaño: el freno de colecta no ofrece tamaño", sizes(tree).length === 0 && textOf(tree).includes("Es de una colecta: no lo recibí"), textOf(tree).slice(0, 300));
+      check("Tamaño: cada lectura recibe una sola vez", api.calls.filter((c) => c === "POST /v2/warehouse/receive").length === 6, api.calls.join(", "));
+    }
+
     // Recepción por colecta: menú QR con las dos opciones, lista del día,
     // detalle, y el mismo escáner con colecta_route_id. Los contadores son
     // los del servidor; la atribución nunca cambia el color de la recepción.
