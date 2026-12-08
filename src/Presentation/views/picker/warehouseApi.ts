@@ -44,6 +44,9 @@ export const matchShelfQr = (shelves: Shelf[], raw: string): ShelfQrMatch => {
 
 export type ReceiveAlert = { code: string; text: string };
 
+// Tamaño del paquete, lo marca el Picker al recibir (PUT /deliveries/:id/size).
+export type PackageSize = "CHICO" | "MEDIANO" | "GRANDE" | "EXTRA_GRANDE";
+
 export type ReceiveResult = {
   delivery: {
     id: number;
@@ -54,6 +57,9 @@ export type ReceiveResult = {
     postal_code: string | null;
     tipo_envio: string | null;
     is_turbo: boolean;
+    // Tamaño ya marcado; null = nadie lo marcó (vale como chico). Falta en un
+    // servidor sin el contrato.
+    size?: PackageSize | null;
   };
   // null cuando el envío ya está cerrado (no vuelve a planta).
   shelf: { id: number; code: string; name: string | null; unclassified: boolean; suggested: string | null } | null;
@@ -252,6 +258,12 @@ export const fetchColectas = async (date: string) =>
 export const moveToShelf = async (deliveryId: number, shelfQr: string) =>
   unwrap<MoveResult>(
     await putJsonWithTimeout(`/v2/warehouse/deliveries/${deliveryId}/shelf`, { shelf_qr: shelfQr }, MOVE_TIMEOUT_MS),
+  );
+
+// Marca el tamaño del paquete. Repetirlo con el mismo valor no cambia nada.
+export const setPackageSize = async (deliveryId: number, size: PackageSize) =>
+  unwrap<{ delivery: { id: number; size: PackageSize } }>(
+    await putJsonWithTimeout(`/v2/warehouse/deliveries/${deliveryId}/size`, { size }, MOVE_TIMEOUT_MS),
   );
 
 // Mismo endpoint, eligiendo la estantería destino de la lista ({ shelf_id }).

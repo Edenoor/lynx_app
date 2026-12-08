@@ -19,7 +19,8 @@ import { SafeScreen } from "../../components/SafeScreen";
 import type { PickerStackParamList } from "../../navigator/PickerStackNavigator";
 import { PendingPackage, processScan, ScanOutcome } from "./pickerScan";
 import { OutcomeTone, OutcomeView, presentOutcome } from "./pickerOutcome";
-import { loadErrorMessage, fetchColectas, type Colecta, type PendingColecta } from "./warehouseApi";
+import { loadErrorMessage, fetchColectas, setPackageSize, type Colecta, type PackageSize, type PendingColecta } from "./warehouseApi";
+import { PACKAGE_SIZE_OPTIONS, sizeTarget } from "./packageSize";
 import { applyAttribution, findColecta } from "./colecta";
 import { ColectaProgress } from "./ColectaProgress";
 import { PickerHeader, warehouseLabel } from "./pickerUi";
@@ -47,6 +48,35 @@ export default function PickerScanScreen({ navigation, route }: Props) {
   const colectaRouteId = chosen?.routeId ?? null;
   const warehouse = warehouseLabel(warehouseId);
   const view = outcome ? presentOutcome(outcome, warehouse, !!chosen) : null;
+
+  // Tamaño del paquete recién leído. Marcarlo no frena el escaneo: la cámara
+  // sigue lista y el próximo paquete arranca otra vez en «Chico».
+  const sizeFor = sizeTarget(outcome);
+  const sizeDeliveryId = sizeFor?.deliveryId ?? null;
+  const [size, setSize] = useState<PackageSize>("CHICO");
+  const [sizeError, setSizeError] = useState<string | null>(null);
+  const sizeRequest = useRef(0);
+  useEffect(() => {
+    sizeRequest.current += 1;
+    setSize(sizeFor?.size ?? "CHICO");
+    setSizeError(null);
+    // Solo al cambiar de lectura: la respuesta de un paquete anterior no pisa al actual.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [outcome]);
+  const chooseSize = async (value: PackageSize) => {
+    if (!sizeDeliveryId || value === size) return;
+    const previous = size;
+    const request = (sizeRequest.current += 1);
+    setSize(value);
+    setSizeError(null);
+    try {
+      await setPackageSize(sizeDeliveryId, value);
+    } catch (e) {
+      if (sizeRequest.current !== request) return;
+      setSize(previous);
+      setSizeError(`No se guardó el tamaño: ${loadErrorMessage(e)}`);
+    }
+  };
 
   // Con colecta: sus contadores, tal como los da el servidor al entrar, al
   // tocar «actualizar» y en la respuesta de cada escaneo.
@@ -185,6 +215,29 @@ export default function PickerScanScreen({ navigation, route }: Props) {
               </Pressable>
             </View>
           ) : null}
+          {!processing && sizeFor ? (
+            <View style={styles.sizeBox}>
+              <Text style={styles.sizeLabel}>Tamaño</Text>
+              <View style={styles.sizeRow}>
+                {PACKAGE_SIZE_OPTIONS.map((o) => {
+                  const on = o.value === size;
+                  return (
+                    <Pressable
+                      key={o.value}
+                      style={[styles.sizeOption, on ? styles.sizeOptionOn : null]}
+                      onPress={() => chooseSize(o.value)}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: on }}
+                      accessibilityLabel={`Tamaño ${o.label}`}
+                    >
+                      <Text style={[styles.sizeText, on ? styles.sizeTextOn : null]}>{o.label}</Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+              {sizeError ? <Text style={styles.sizeError}>{sizeError}</Text> : null}
+            </View>
+          ) : null}
           {!processing && pending ? (
             <Text style={styles.next}>Para moverlo, escaneá la estantería. Si no, seguí con el próximo paquete.</Text>
           ) : null}
@@ -255,6 +308,14 @@ const styles = StyleSheet.create({
   primary: { backgroundColor: AppTheme.colors.primary, borderRadius: AppTheme.radius.md, paddingVertical: 14, alignItems: "center" },
   primaryText: { color: AppTheme.text.onPrimary, fontSize: 16, fontWeight: "700" },
   secondary: { color: AppTheme.text.accent, fontSize: 14, fontWeight: "600", textAlign: "center", paddingVertical: 4 },
+  sizeBox: { gap: 6 },
+  sizeLabel: { color: AppTheme.text.muted, fontSize: 11, fontWeight: "700", textTransform: "uppercase" },
+  sizeRow: { flexDirection: "row", gap: 6 },
+  sizeOption: { flex: 1, minHeight: 48, paddingHorizontal: 4, borderRadius: AppTheme.radius.md, borderWidth: 1, borderColor: AppTheme.text.accent, alignItems: "center", justifyContent: "center" },
+  sizeOptionOn: { backgroundColor: AppTheme.colors.primary, borderColor: AppTheme.colors.primary },
+  sizeText: { color: AppTheme.text.accent, fontSize: 13, fontWeight: "700", textAlign: "center" },
+  sizeTextOn: { color: AppTheme.text.onPrimary },
+  sizeError: { color: AppTheme.colors.danger, fontSize: 13 },
   card: { borderWidth: 2, borderRadius: AppTheme.radius.lg, padding: AppTheme.spacing.md, gap: 4, backgroundColor: AppTheme.surfaces.card },
   cardTitle: { fontSize: 17, fontWeight: "800" },
   shelf: { fontSize: 30, fontWeight: "800" },
